@@ -19,6 +19,31 @@ original to final delivery.
 
 See `docs/guides/media-analysis-guide.md` for the full source-safe workflow.
 
+## LRF / Proxy-First Creative Decisions
+
+When an edit already uses lightweight LRF or proxy media and the user wants to
+defer full-resolution work, use that existing lightweight media for editorial
+decisions and representative framing proposals. This includes crop previews,
+shot selection, pacing review, and proposed Short sequences. Do not create new
+proxies or derivatives unless the user explicitly requests them.
+
+Treat these as proposal stages unless the user explicitly authorizes LRF/proxy
+timeline assembly. Preview approval alone does not authorize conforming media
+or proceeding to another stage. Explicitly approved provisional aspect-ratio
+timelines may be assembled using existing lightweight media. Conform to the
+camera originals before final framing sign-off and before color-profile
+verification, grading, overlay-alignment sign-off, delivery QC, or export.
+Recheck representative frames after conform because resolution, scaling,
+stabilization, lens correction, or source metadata can change the effective
+framing even when the recorded field of view appears to match.
+
+When the user requests a clean current-only project, keep one current timeline
+per deliverable and replace the revision it supersedes. Temporary recovery
+copies may exist during a mutation, but remove superseded/archive/test timelines
+and history bins after the replacement is saved. Resolve dependencies before
+removing generated Analysis assets; retain source media, FIT inputs, active
+aliases, current edit/configuration plans and every referenced dependency.
+
 ## Media Analysis Defaults Are Mandatory
 
 Do not translate source-safe into underpowered, read-only, no-writeback analysis.
