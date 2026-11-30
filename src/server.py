@@ -1225,9 +1225,11 @@ def _destructive_versioning_provider() -> Optional[Tuple[Any, Any, str, Optional
             project_id = proj.GetUniqueId() if _has_method(proj, "GetUniqueId") else None
         except Exception:
             project_id = None
+        preferred = _read_media_analysis_preferences().get("preferred_analysis_root")
         root = resolve_media_analysis_output_root(
             project_name=project_name,
             project_id=project_id,
+            analysis_root=_timeline_versioning.ride_analysis_root(proj, project_id, preferred),
             create=True,
         )
         if not root or not root.get("success"):

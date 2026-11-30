@@ -74,6 +74,13 @@ itself, another child directory, or a source file remains refused. Without the
 flag, source-adjacent roots retain the default refusal. Camera files are never
 modified by this storage choice.
 
+Timeline version history uses a ride's analysis folder when its
+`current_edit_manifest.json` or `edit-manifest.json` records the active Resolve
+project's `project_id`. The server checks the preferred folder, project media
+location and Media Pool source paths. Without an ID match it uses the default
+project-specific history under `~/Documents/davinci-resolve-mcp-analysis/`.
+Existing history stays in the folder where it was recorded.
+
 ### 2. What tools are available?
 
 Check automatically:

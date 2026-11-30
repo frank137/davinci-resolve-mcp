@@ -25,16 +25,19 @@ documented stable scripting calls.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import time
 import uuid
 
-from src.utils.resolve_probe import has_method
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.utils import actor_identity, timeline_brain_db
+from src.utils.resolve_probe import has_method
+from .media_pool_walk import iter_all_media_pool_clips
 from .resolve_writes import set_current_timeline, describe_switch_failure
 
 logger = logging.getLogger("resolve-mcp.timeline-versioning")
@@ -50,6 +53,70 @@ def _now_iso() -> str:
 def new_analysis_run_id() -> str:
     """Generate a fresh analysis_run_id. Callers should pass one if they have it."""
     return f"run_{uuid.uuid4().hex[:12]}"
+
+
+def ride_analysis_root(project: Any, project_id: Optional[str], preferred: Optional[str]) -> Optional[str]:
+    """Find the ride's Analysis folder using the project ID recorded by the edit."""
+    if not project_id:
+        return None
+
+    checked = set()
+
+    def owned_root(candidate: Path) -> Optional[str]:
+        if candidate in checked:
+            return None
+        checked.add(candidate)
+        for filename in ("current_edit_manifest.json", "edit-manifest.json"):
+            try:
+                with (candidate / filename).open(encoding="utf-8") as handle:
+                    manifest = json.load(handle)
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                return None
+            # The current manifest takes precedence over an older format.
+            if isinstance(manifest, dict) and manifest.get("project_id") == project_id:
+                return str(candidate)
+            return None
+        return None
+
+    def from_media_folder(folder: Path) -> Optional[str]:
+        for parent in (folder, *folder.parents):
+            root = owned_root(parent / "Analysis")
+            if root:
+                return root
+        return None
+
+    if isinstance(preferred, str) and os.path.isabs(preferred):
+        root = owned_root(Path(preferred))
+        if root:
+            return root
+    try:
+        location = project.GetSetting("projectMediaLocation")
+        if isinstance(location, str) and os.path.isabs(location):
+            root = from_media_folder(Path(location).resolve())
+            if root:
+                return root
+    except Exception as exc:
+        logger.debug("Project media location unavailable: %s", exc)
+
+    # Multi-folder rides may identify the lead folder only in its edit manifest.
+    # Walk bins lazily and resolve LRF aliases back to their footage folder.
+    try:
+        pool = project.GetMediaPool()
+        if pool:
+            for clip in iter_all_media_pool_clips(pool):
+                try:
+                    path = clip.GetClipProperty("File Path")
+                except Exception:
+                    continue
+                if isinstance(path, str) and os.path.isabs(path):
+                    root = from_media_folder(Path(path).resolve().parent)
+                    if root:
+                        return root
+    except Exception as exc:
+        logger.debug("Project media pool unavailable: %s", exc)
+    return None
 
 
 # ── Bin helpers ──────────────────────────────────────────────────────────────
