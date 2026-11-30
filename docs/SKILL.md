@@ -239,6 +239,24 @@ cannot redirect your write. An unknown id, an ambiguous name or an id/name
 pair that disagree is refused before anything runs. Exceptions, where these
 keys keep their own meaning: `timeline.set_current` (selects by
 `timeline_id`) and the imports (`timeline_name` names the new timeline).
+`media_pool(action="append_to_timeline")` takes a pin too; the rest of
+`media_pool` does not (`create_timeline*` reads `timeline_name` as the new
+timeline's name).
+
+**A pin is checked again before every write to the current timeline** (#382).
+Some writes go to whatever timeline is current when they run, not to the
+timeline the call resolved: above all `AppendToTimeline`, which `ripple_insert`,
+`move_clips`, `replace_source_range` and `edit_engine` swaps use to rebuild
+items. If another client (a second MCP server, a script, the user) makes a
+different timeline current mid-call, the write is refused with
+`TIMELINE_PIN_LOST` (pinned call) or `TIMELINE_CHANGED` (unpinned), and
+`state` names `expected_timeline` and `current_timeline`. Nothing reaches the
+other timeline. If the refusal comes after part of the edit ran (a
+`ripple_insert` whose tail was already deleted), `state` says how much, and
+the fix is the archive taken before the edit. These refusals are
+`retryable: false` because a blind retry could repeat the steps that already
+ran. This guard catches the switch; it does not lock clients out of each other.
+For concurrent agents, pin every call and give each agent its own timeline.
 
 The envelope is namespaced under `_operation` rather than merged into the top
 level because `status`, `operation`, `warnings`, `result` and `changes` are all
@@ -448,7 +466,11 @@ Operating rules an agent must know:
   to adjust the existing effect. `inputs` accepts common literal font/style,
   size/position and text RGBA; highlight, outline, drop-shadow and justification
   integers are Word Highlight-specific. The centred reference stores alignment
-  `3`. Per-word scale and cue transitions are not literal inputs and are refused.
+  `3`. Word Highlight also takes `allWordsOutline*` (an outline on every word),
+  `highlightFillEnabled`/`highlightSoftness`/`highlightGlow`/`highlightBlend`,
+  `highlightBackground*` (a box behind the spoken word), `wordsPerLine`,
+  `writeOn` and `showSpeaker`; see docs/guides/subtitle-track-editing.md.
+  Per-word scale and cue transitions are not literal inputs and are refused.
   Native DRT export/edit/import creates and selects a recoverable revision,
   preserving the original. Do not ask the user to quit or relaunch for effects.
   Render frames to verify appearance; inventory/readback alone is insufficient.
@@ -461,6 +483,9 @@ Operating rules an agent must know:
   [title library automation](guides/title-library-automation.md) for acceptance.
 - **Live caption text and word timing**: `timeline_ai.list_captions_live` reads
   one subtitle track's captions from a native DRT export, with Resolve open.
+  `timeline_ai.check_captions_live` runs the codec caption QC on the same
+  export (overlaps, word gaps and timing, line length; cards under
+  `minFramesPerWord` frames per word when it is set). Both are read-only.
   `timeline_ai.write_captions_live` takes the same `replace` / `add` / `delete`
   shape as `project_db` `write_captions` and imports the result as a selected
   revision. A caption `id` is its start frame as a string, because Resolve
@@ -1773,7 +1798,10 @@ Key actions:
   with transform/crop/composite/retime re-applied; grades, keyframes,
   transitions, and link state on shifted items are NOT preserved (the archive
   keeps them). Refuses mid-item insert points, non-pool items in the tail
-  (titles/generators/Fusion comps), subtitle shifts, and locked tracks.
+  (titles/generators/Fusion comps), subtitle shifts, locked tracks, and insert
+  points past the last item. Probes report ABSOLUTE frames: pass a probe-read
+  frame with `record_frame_mode="absolute"`. With no mode, a `record_frame` at
+  or past the timeline start is refused as `AMBIGUOUS_RECORD_FRAME`.
 - `copy_range` / `duplicate_range` — copy exact video/audio source segments
   from `start_frame`/`end_frame` or mark in/out to `record_frame`
 - `overwrite_range` — delete whole destination overlaps, then copy the exact
@@ -1963,6 +1991,12 @@ metadata. (For the raw camera file instead, use
   `frame` is the absolute timeline frame. Omit both to capture the playhead.
 - The page-switching routes (`render`, `thumbnail`, `still`) refuse while
   playback is running; `allow_during_playback=true` overrides.
+- `during_playback` needs an external transport provider
+  (`RESOLVE_MCP_TRANSPORT_PROVIDER`): `live` takes the provider's newest frame
+  without stopping playback, and `pause` has the provider pause (confirmed),
+  export the exact frame and restore the play state. The default, `refuse`,
+  is the behaviour above. With no provider set, both return `PROVIDER_MISSING`.
+  No provider ships with the server.
 
 The playhead, page, current timeline and Gallery are restored. The `render` route
 additionally touches project render settings and puts them back: render mode,
@@ -1991,7 +2025,7 @@ against it, and image content fails that validation.
 
 Key actions: `create_subtitles(settings?)` (human-readable settings resolved to
 `SUBTITLE_*`/`AUTO_CAPTION_*` enums + read-back verified — see
-`subtitle_generation_probe`), `list_captions_live`, `write_captions_live`,
+`subtitle_generation_probe`), `list_captions_live`, `check_captions_live`, `write_captions_live`,
 `detect_scene_cuts`,
 `grab_still`, `grab_all_stills(source?)`, `analyze_dolby_vision`
 
@@ -2532,6 +2566,7 @@ reports, deletes the project, and removes generated media. See
 | `"No item at index N"` | `item_index` out of range for the track | Call `timeline(action="get_items", ...)` first to find valid indices |
 | `ITEM_NOT_FOUND` | No item with that `timeline_item_id` on the target timeline | Re-read ids; pass `timeline_id` if the item is on another timeline |
 | `TIMELINE_NOT_FOUND` / `TIMELINE_NAME_AMBIGUOUS` | The pin names no timeline, or several share the name | `timeline(action="list")` and pin by `timeline_id` |
+| `TIMELINE_PIN_LOST` / `TIMELINE_CHANGED` | Another client made a different timeline current mid-call; the write was refused | Check `state` for what already ran, restore from the archive if needed, re-run pinned with `timeline_id` |
 | `"Clip not found"` | Stale or wrong `clip_id` | Re-fetch IDs via `media_pool(action="get_selected")` or `folder(action="get_clips")` |
 | `"Gallery not available"` | Not on Color page | `resolve_control(action="open_page", params={"page": "color"})` |
 | `"GrabStill failed"` | Not on Color page or no clip under playhead | Switch to Color page, move playhead over a clip |
@@ -2573,7 +2608,11 @@ was stuck in a viewer render loop. 19.x has no transport API, so the server
 cannot stop playback. `resolve_control open_page` / `restore_state`,
 `gallery_stills grab_and_export` and the page-switching `timeline_frame` routes
 refuse with `PLAYBACK_ACTIVE` when the playhead is moving; ask the user to stop
-playback (Space or K). `allow_during_playback=true` overrides.
+playback (Space or K). `allow_during_playback=true` overrides. Where a site
+has configured a transport provider (`RESOLVE_MCP_TRANSPORT_PROVIDER`),
+`resolve_control transport_status` reports the play state and
+`transport_press` can stop it; a press verdict of `ok` means the provider saw
+the effect.
 
 **A transform write that reads back can still not render** — On a clip with
 Inspector keyframes (an AAF import can bring them), `SetProperty('ZoomX', v)`

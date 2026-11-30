@@ -2,6 +2,411 @@
 
 Release history for the DaVinci Resolve MCP Server. The latest release is summarized in the root README; older entries live here to keep the README focused.
 
+## What's New in v5.7.6 — Lua syntax checks find luac once
+
+From #406 by @federicosada-pixel.
+
+### Changed
+
+- **Lua syntax checks no longer search for `luac` every time.** Each check in `fuse_plugin` and `dctl` probed up to four compiler names (`luac`, `luac5.1`, `luac5.3`, `luac5.4`) with `luac -v` before checking anything. The result is now cached for the life of the server, so the probing happens once.
+- If no `luac` is found, that is cached too, so a `luac` installed while the server is running is picked up only after a restart. Until then, checks return what they always have without `luac`: `valid: true` with `checker: "unavailable"`, meaning the source was not checked.
+
+### Validation
+
+- Full Python suite with the PR merged into main. Its new test fails when the cache is removed. GitHub CI passed on the PR, including Windows. No Resolve behavior changed, so no live run.
+
+## What's New in v5.7.5 — Edit plans stay inside their folder
+
+From #405 by @FFXFF1.
+
+### Fixed
+
+- **`edit_engine` built a plan's file path straight from the `plan_id` it was given.** `load_plan`, `save_plan` and `mark_plan_executed` used `memory/edit_plans/<plan_id>.json` without checking the ID, and it reaches `load_plan` from the MCP tools and from the control panel's `GET /api/edit_plans/<plan_id>`. An ID such as `../../x`, `..\..\x` or an absolute path could read a `.json` file outside the folder (or show whether one exists), load another project's plan, or write plan files outside the folder. An ID containing a NUL byte crashed `open()`.
+- A plan path must now stay inside `memory/edit_plans`. Blank IDs, `.` and `..`, IDs containing `/`, `\`, `:` or a NUL byte, symlinks, and any path whose real location falls outside the folder are refused. Loading one returns "not found", saving one raises an error, and marking one as run does nothing.
+- Severity: low, defence in depth. The control panel still needs its per-launch token. Plans the server creates use generated hex IDs, so existing plans load as before.
+
+### Validation
+
+- Full Python suite with the PR merged into main. Its new tests fail on the previous code (8 failures, 1 error). GitHub CI passed on the PR, including Windows. No Resolve behavior changed, so no live run.
+
+## What's New in v5.7.4 — Windows file names in more advanced tools
+
+A follow-up to #404, which fixed this for `deliverable_qc`.
+
+### Fixed
+
+- **More advanced tools took a Windows path as a file name.** They split on `/` only, so `D:\Refs\ref.mov` stayed whole. They now split the way the host OS does, through one shared helper: on Windows both `\` and `/` separate folders, and on macOS and Linux the split is unchanged, because a backslash is a legal file-name character there.
+  - `offline_ref` link in project: a Windows `referenceName` path now finds the media-pool clip by its file name (SQLite and Postgres). Before, the lookup failed with "not found".
+  - `offline_ref` on a .drp/.drt, `conform` → `relink_scalefix` with a caller `media` list, `editorial` → `verify_roundtrip` source aliases, and the lineage snapshot's `source_basename` take the file name from a Windows path.
+  - The provenance labels from `match_to_reference`, `tone_curve_transfer` and `grade_transfer` show the file name, not the whole path.
+- Paths read out of EDL, XML, OTIO and AAF files keep their own parsing, since those files may come from another OS.
+
+### Validation
+
+- The advanced suite passes (852 tests, 0 failures, against 849 and 0 on v5.7.3). A new guard test fails if any of the eight changed sites goes back to splitting on `/`, and the new Postgres case fails on the old code. No Resolve behavior changed, so no live run. Not run on a Windows host: the Windows cases set the platform in the test.
+
+## What's New in v5.7.3 — Windows render paths pass the deliverable file-name check
+
+From #404 by @goranai, fixing #403.
+
+### Fixed
+
+- **`deliverable_qc` checked the file-name pattern against the whole path on Windows.** It took the name by splitting on `/` only, so a render at `C:\Renders\EP012_master.mp4` (or a UNC path) was checked as the full path, and every anchored `filenameRegex`, the kind `spec_from_authored` writes, failed on a correctly named render. On Windows the name now comes from `path.win32.basename`, so both `\` and `/` separate folders. On macOS and Linux the split is unchanged, because a backslash is a legal file-name character there. An explicit `filename` option still wins.
+
+### Validation
+
+- The advanced suite's `deliverable-qc` tests pass 14 of 14 with the PR merged into main. The new test fails on the old split and on a split-on-both-separators-everywhere variant. GitHub CI passed on the PR, including Windows. No Resolve behavior changed, so no live run.
+
+## What's New in v5.7.2 — Stricter Host and Origin checks in the control panel
+
+From #402 by @FFXFF1.
+
+### Fixed
+
+- **The control panel's Host check (DNS-rebinding guard) accepted malformed values** such as `[::1].evil.com`, `localhost:80@evil.com`, `localhost:notaport` and `127.0.0.1:99999`. It now refuses `@`, `/`, whitespace, anything after `]` other than a port, and any port that isn't 1–65535.
+- **The Origin check (CSRF guard) accepted origins with a username, a path, a query or a bad port**, such as `http://evil.com@localhost` or `http://localhost:8765/path`. An origin must now be a bare `http` or `https` origin whose host passes the Host check.
+- **Duplicate headers:** the gate read only the first `Host` and `Origin` header, so a loopback first header could hide a foreign second one. A request now needs exactly one `Host` header and at most one `Origin` header.
+- Severity: low, defence in depth. A browser can't send these values, and every request still needs the per-launch bearer token. The headers browsers really send (`localhost`, `127.0.0.1:port`, `[::1]:port`, and a bare `http://localhost:port` origin) still pass.
+
+### Validation
+
+- Full Python suite with the PR merged into main. Its 10 new checks fail on the previous code. GitHub CI passed on the PR. No Resolve behavior changed, so no live run.
+
+## What's New in v5.7.1 — Non-ASCII auth headers get a 401, not a crash
+
+From #401 by @FFXFF1.
+
+### Fixed
+
+- **A non-ASCII `Authorization` or `Cookie` header crashed the auth check.** Python's `compare_digest` raises an error on a string that contains non-ASCII characters, and HTTP servers decode header bytes as latin-1, so a header containing bytes 0x80–0xff got a 500 instead of a 401. Secrets are now compared as UTF-8 bytes in the control panel (bearer token and session cookie), the networked MCP transport, and the bridge's request signature check, which also returns False for a signature that is not a string.
+- Severity: low. The crash happened before any access was granted, so it never let a request through, and all three surfaces listen on loopback only. These four calls are every `compare_digest` call in the server.
+
+### Validation
+
+- Full Python suite with the PR merged into main. Its three new tests fail on the previous code. No Resolve behavior changed, so no live run.
+
+## What's New in v5.7.0 — Check captions with Resolve open
+
+From #398 by @devreddy1015. Asked for in #393.
+
+### Added
+
+- **`timeline_ai.check_captions_live`: caption QC with Resolve open.** It exports the timeline natively and runs the codec's `checkCaptions` on one subtitle track: overlaps, word gaps and timing, and line length (`maxCharacters`, default 24). It is read-only, like `list_captions_live`, which now shares its export path. Asked for in #393.
+- **Opt-in `minFramesPerWord` in `checkCaptions`.** A card shown for fewer than that many frames per word gets a `too_short` warning. It is off by default (0), so existing callers, including the offline `project_db` `check_captions`, are unchanged.
+
+### Validation
+
+- New Node tests cover `checkCaptionTimeline` on an exported DRT and the `too_short` rule; a Python test checks that the live check exports once, passes both options to the codec, and never imports or switches timelines. Not run against a live Resolve.
+- On landing: the full Python suite and the full Node suite (from a fresh `npm ci`) pass with the PR merged into main. Only the CHANGELOG conflicted. The check is read-only and was not run against a live Resolve; the codec path is tested on exported timelines.
+
+## What's New in v5.6.1 — Windows: temp paths accepted again; conform skips the PROXY folder
+
+### Fixed
+
+- **v5.6.0 refused temp-folder paths on Windows.** The temp-path check behind timeline, project, LUT and DRX exports, renders and `apply_trace_plan` compared every temp root inside one `try`. On Windows, `/tmp` resolves onto the current drive, and comparing paths on two drives raises an error. Whenever that root came first, the check refused everything, including the system temp folder itself. Each root is now checked on its own, in a fixed order, ignoring case. macOS and Linux were not affected. Windows CI caught it on the v5.6.0 commit.
+- **On Windows, `conform` indexed the PROXY folder** (from #400 by @goranai, fixes #399). The footage index skipped folders by matching markers such as `/PROXY/` against the file path, but Windows paths use backslashes, so the marker never matched. Paths and markers are now compared with forward slashes, so a marker written with either separator works. On macOS and Linux nothing changes, except that a marker containing a backslash now matches the folder.
+
+### Validation
+
+- Full Python suite and the full Node suite (from a fresh `npm ci`) pass, and the Windows CI job passes again. The new temp-path test simulates a root on another drive. The old code fails it for about half of all hash seeds, which is the same random set order that failed on Windows. #400's new test fails without its fix.
+- No Resolve behavior changed, so no live run.
+
+## What's New in v5.6.0 — Security: confined report, log and output file paths; setup can no longer lower the guards
+
+Fixes two reported advisories: GHSA-3rvw-8897-xq63 (reported by @Vektori) and GHSA-c3m4-m58c-4pc7 (reported by @GeniusKangaroo). It also fixes the other places the same bug class turned up.
+
+### Changed — behaviour
+
+- **Through MCP, `setup` can turn the security guards on, but no longer off.** `set_defaults` and `clear_defaults` refuse to switch off safe mode, the confirm token, the audit log or the operation log, and refuse to set updates to `auto`. The refusal code is `SECURITY_SETTING_OPERATOR_ONLY`. A refused call changes nothing, and a reset of all defaults keeps safe mode on. To lower a guard, edit the `destructive` section of the preferences file. To turn on automatic updates, run `python install.py --update-policy auto`. The per-call `allow_risky_operation: true` override is unchanged: it applies to one call, which the client shows to the user.
+
+### Fixed — security
+
+- **GHSA-3rvw-8897-xq63: `setup` could point the audit or operation log at any file.** A path such as `~/.zshrc` turned the next logged call's parameters into shell commands. Log paths set through `setup` must now be `.jsonl` or `.log` files under the server's `logs/` folder or the system temp folder, and can't be symlinks (`LOG_PATH_NOT_ALLOWED`). Log files are opened without following a symlink and created with mode 0600. A bad path saved by an older version is ignored, and the server writes to the default log instead. The operator can still send the logs anywhere with the `RESOLVE_MCP_AUDIT_LOG_FILE` and `RESOLVE_MCP_OPERATION_LOG_FILE` environment variables.
+- **GHSA-c3m4-m58c-4pc7: `apply_trace_plan` wrote its report to any path.** The report is written even on a dry run, before the confirm token. `report_path` must now be a `.json` file under the system temp folder, not a symlink (`REPORT_PATH_NOT_ALLOWED`). This holds even with `require_temp_path=false`. The default report goes next to the plan only when the plan is in temp, else into temp. `plan_path` now gets the usual temp check (`PLAN_PATH_NOT_TEMP`), which `require_temp_path=false` still turns off.
+- **GHSA-c3m4-m58c-4pc7: clip ids became file names.** In `extract_frames` and the nine colour matchers (black balance, exposure, contrast, skin, white balance, shot match, match to reference, saturation, tone curve), an id such as `../../x` wrote a PNG or DRX outside the output folder. Ids and group/scene names that are used in a file name may now contain only letters, digits, spaces, `.`, `_` and `-`. Other values are refused, not cleaned up, so two clips can never end up with the same file name. `extract_frames` skips a refused clip and gives the reason. The matchers stop with an error naming the field.
+- **The reverse-clip database backup** went to a predictable `/tmp` name built from the item id. It now goes into a new private temp folder.
+- **The temp-folder check followed symlinks on only one side.** A symlink inside `/tmp` that pointed elsewhere passed it. The check now compares real paths on both sides. This affects every write that requires a temp path: timeline, project, LUT and DRX exports, and renders.
+
+### Validation
+
+- Full Python suite and the full Node suite (from a fresh `npm ci`) pass. The new tests fail on the previous code. A new Node test fails when a file name built from a value is added to the advanced server without being reviewed.
+- Not run against a live Resolve. The changes are in path checks and preferences, which the offline tests reach directly.
+
+## What's New in v5.5.3 — The test suite runs on Windows in CI
+
+From #394 by @devreddy1015.
+
+### CI
+
+- **The offline suite now runs on Windows.** A `test (Windows, Python 3.11)` job runs `python -m pytest tests -q` on `windows-latest`, with ffmpeg and the same Python and `resolve-advanced` installs as the Linux `test` job. Until now Windows-only breakage (#278 CRLF checkouts, #387 Premiere `pathurl`) was found by users, not CI.
+- Three tests assumed POSIX and failed there. No server code changed:
+  - The transport-provider fixture ran a shebang script, which Windows cannot execute. On Windows it now uses the documented JSON-argv form, so the passthrough tests reach the provider, and the "provider never ran" checks no longer pass just because it could not start.
+  - The render whitelist test passed `TargetDir: "/tmp"`, which does not exist on Windows and is correctly refused (#368). It now uses the system temp directory.
+  - The folder-picker test's directory name contains `"`, which NTFS forbids. Only that test is skipped on Windows; the two portable picker tests now run there.
+
+### Validation
+
+- The new Windows job passed on the PR's own CI run, alongside the Linux and Node jobs. Python suite on the PR merged with main. No server code or Resolve behavior changed, so no live run.
+
+## What's New in v5.5.2 — media_analysis frame folder on Windows
+
+From #396 by @goranai. Fixes #395.
+
+### Fixed
+
+- **On Windows, `media_analysis` reported the first frame's full path as its folder.** The compact clip row's `visual.frame_paths_summary.directory` split the path on `/` only, and Windows frame paths use `\`. It now splits on either, so `directory` is the folder on every OS. On macOS and Linux the result is the same as before, except for a file name that contains a backslash, and only in this summary field.
+
+### Validation
+
+- Python suite on the PR merged with main. The new test uses literal Windows paths, so it fails without the fix on any OS. GitHub CI passed. No Resolve behavior changed, so no live run.
+
+## What's New in v5.5.1 — House-style conventions withdrawn
+
+From #391 by @nisee22.
+
+### Documentation
+
+- **The two house-style conventions from v5.3.4 are removed**, at the request of their author, who contributed them in #374. They covered word-by-word subtitles (split existing cards, don't transcribe again) and motion graphics (native Fusion, full 9:16 frame). The skill is back to its empty template, ready for each site to record its own conventions.
+- The PR changed only the `.claude/skills/` copy. On landing, the same change was made to the main copy in `.agents/skills/`, so the two copies match again.
+
+### Validation
+
+- Docs only; no server behavior changed, so no live run. The full Python suite, the release static checks and the skill-copy parity test pass.
+
+## What's New in v5.5.0 — Word Highlight: outline on every word, a box behind the spoken word, words per line
+
+From #392 by @devreddy1015. For #295.
+
+### Added
+
+`set_subtitle_preset` (live `timeline_ai` and offline `project_db`) could set Word Highlight's font, colours, spoken-word outline and drop shadow, but not the outline on every word that social captions use, nor most of the macro's own highlight controls.
+
+- **Outline on every word:** `allWordsOutlineEnabled`, `allWordsOutlineRed/Green/Blue` and `allWordsOutlineThickness`. These write Text+ shading element 4 and pin it to a text outline (`ElementShape4 = 1`), the same element and shape Resolve's bundled Lollipop template uses for its second outline. The per-word highlight overrides only elements 2, 3 and 5, so the spoken word keeps this outline, and `outlineEnabled`/`thickness` can still give it a thicker or coloured one.
+- **Spoken-word highlight controls** published by the macro: `highlightFillEnabled`, `highlightSoftness`, `highlightGlow`, `highlightBlend`, and a box behind the spoken word: `highlightBackgroundEnabled`, `highlightBackgroundRed/Green/Blue`, `highlightBackgroundOffsetX/OffsetY/Width/Height/Round/Softness/Glow/Blend`.
+- **Layout:** `wordsPerLine` (the macro's `Words`), `writeOn` and `showSpeaker`.
+
+The new keys are Word Highlight only. Other templates refuse them, as before.
+
+### Still refused
+
+- Per-word scale ("pop") and cue in/out transitions. Resolve's Lollipop preset stores its pop as `WordScaleX` keyframes in the macro's `CustomData`, not as an input. Whether Word Highlight's animator reads the same keyframes has not been measured, so nothing writes them.
+
+### Not verified here
+
+- Codec round-trips, the input schema and a full exported-DRT edit are covered by tests against the bundled Word Highlight reference. Nothing was run against a live Resolve: Resolve's re-export readback and the rendered look of element 4 and the background box are unmeasured.
+
+### Validation
+
+- Python suite (4529 tests) and Node suite (1275 tests, fresh `npm ci`) on the PR merged with main. The element 4 shape pin was mutation-checked: removing it turns 3 tests red. No live run: Word Highlight presets are not on this machine's Resolve 19.1.3.7, so the items above stay unmeasured.
+
+## What's New in v5.4.3 — ripple_insert refuses an ambiguous or past-the-end record_frame
+
+Fixes #389, reported by @willturner-maker.
+
+### Fixed
+
+- **`timeline.ripple_insert` no longer reads a probe frame as an offset.** `record_frame` is relative to the timeline start by default, but every probe (`get_items`, `probe_timeline_structure`, `detect_gaps_overlaps`) reports absolute frames. On a timeline starting at 01:00:00:00, passing frame 108442 from a probe planned an insert at 216442, 107,779 frames past the end, and executed with `success: true`. Now a `record_frame` at or past the timeline start with no `record_frame_mode` is refused with `AMBIGUOUS_RECORD_FRAME`, and the remediation names both readings. Values below the start are still offsets, so existing calls that pass offsets behave as before.
+- **An insert point past the last item is refused**, in the dry run and on execute (`RIPPLE_PLAN_BLOCKED`), whatever the mode. An insert exactly at the end is still allowed.
+- **The plan now shows `timeline_start_frame`, `content_end_frame` and `record_frame_mode_used`** (`relative`, `absolute`, `auto` or `timecode`).
+- **`timeline.action_help(name="ripple_insert")` returns help** instead of `HELP_NOT_REGISTERED`.
+
+### Not changed
+
+- `record_timecode` is still read as absolute timeline timecode, the same as the viewer.
+- The append and `clip_infos` paths keep their default, which is also relative. The report said they were absolute; they aren't.
+
+### Validation
+
+- New offline tests cover the ambiguity refusal, absolute mode, the unchanged relative default, the past-the-end block (dry run and execute, with no append made) and an insert exactly at the end. Each guard was mutation-checked: disabling it turns its test red. Full Python suite and release static checks pass.
+- No live Resolve run. The fix only adds refusals and plan fields before anything changes; the execute path is unchanged.
+
+## What's New in v5.4.2 — fast-xml-parser 5.12.1
+
+From #386 (Dependabot).
+
+### Dependencies
+
+- **`fast-xml-parser` 5.12.0 → 5.12.1**, in the root lockfile and in `resolve-advanced`. A patch release upstream; no server behavior changed.
+
+### Validation
+
+- Node suite from a fresh `npm ci` in `resolve-advanced`: 1270 tests, 0 failed. Python suite and the release static checks pass. No Resolve behavior changed, so no live run.
+
+## What's New in v5.4.1 — Premiere Windows xmeml paths find their media
+
+From #388 by @goranai. Fixes #387.
+
+### Fixed
+
+- **Premiere on Windows writes media paths as `file://localhost/C%3a/...`.** The xmeml pre-check read that as `/C:/...`, which Windows can't find, so `import_timeline_checked` with `sanitize_media=true` removed every such clip even when the file was on disk, and `analyze_timeline_xml` listed them as missing. On Windows, a path that starts with `/X:` now drops the leading slash. macOS and Linux paths, UNC shares and every other form are unchanged.
+
+### Not changed
+
+- `_disk_to_pathurl`, the URL builder used when relinking, still writes Windows paths in the old form.
+
+### Validation
+
+- Python suite (4523 tests) and Node suite (1270 tests, fresh `npm ci`) on the PR merged with main. A mocked-Windows test runs on every platform. The Windows-only test that checks a real file on disk was run by the contributor on Windows 11. No Resolve behavior changed, so no live run.
+
+## What's New in v5.4.0 — Optional transport provider for play state and captures during playback
+
+From #385.
+
+### Added
+
+On Resolve 19.x the scripting API has no Play, Stop or IsPlaying. The server can see the playhead move, but can't tell playing from paused, can't press transport, and can't stop playback to take an exact frame. A site that has another way in (UI automation, a frame tap in the viewer, a control-surface bridge) can now plug it in without the server knowing how it works.
+
+- **`RESOLVE_MCP_TRANSPORT_PROVIDER`** names a local executable, or a JSON argv such as `["python3", "-m", "my_transport"]`. `RESOLVE_MCP_TRANSPORT_PROVIDER_CWD` sets its working directory. The provider prints one JSON object per call. The contract is documented in `src/utils/transport_provider.py`.
+- **`resolve_control(action="transport_status")`** returns the provider's play state (`playing_forward`, `playing_reverse`, `looping`, `paused` or `unknown`) and whether its channels agreed.
+- **`resolve_control(action="transport_press", transport_action=...)`** presses forward, reverse, stop, play/pause, loop, mute, or a frame or second step. The action comes from a closed list, and a verdict of `ok` means the provider saw the effect, not just that it sent the press.
+- **`timeline_frame` capture takes `during_playback`.** `refuse` is the default and behaves exactly as before. `live` returns the provider's newest frame without stopping playback. `pause` has the provider pause (and confirm it), export the exact frame, and restore the play state. Playback is never paused unless `pause` is asked for. The provider's metadata follows the image as `{"capture": {...}}`.
+- When a provider is configured, the `PLAYBACK_ACTIVE` remediation names the two new capture options.
+
+### Fails closed
+
+- With no provider set, or with an empty value, a missing file or a malformed array, every transport call returns `PROVIDER_MISSING`. Nothing changes for servers that don't set the variable.
+- A provider's exit status is never read as success; its own verdict is returned as it is.
+- A capture is read only from the path the server gave the provider. A provider that names another file is refused (`PROVIDER_PATH_MISMATCH`), and one that reports `ok` with no file is downgraded.
+- `max_width` and ffmpeg are checked before the provider runs, so `pause` never stops playback for a capture that was going to fail anyway.
+
+### Not verified here
+
+- The provider path was run live on Resolve Studio 19.1.3 against a site provider before the review fixes: the paused state came back with two independent signals agreeing, and an unset variable returned `PROVIDER_MISSING`. The review fixes (path pinning, early refusals, error categories) are covered by offline tests only.
+- No provider ships with this package. Without one, the new actions return `PROVIDER_MISSING`.
+
+## What's New in v5.3.4 — House-style conventions for word-by-word subtitles and motion graphics
+
+From #374 by @nisee22. Adapted on landing.
+
+### Added
+
+- **The house-style skill records its first two conventions.**
+  - **Word-by-word subtitles:** split the existing cards into one word each instead of transcribing again, and write an SRT for the editor to import. Each card's own time span is shared between its words by length, and each word stays on screen for at least 3 frames.
+  - **Motion graphics:** build a native Fusion comp that fills the whole 9:16 frame, instead of a pre-rendered PNG sequence laid over the speaker. Build the comp on its own 1080x1920 timeline, then place that timeline on the main one with `AppendToTimeline`, using `trackIndex` and `recordFrame`.
+
+The one change made on landing was copying the edit into `.agents/skills/house-style/SKILL.md`. The PR had only edited the `.claude` copy, and the two copies must match.
+
+### Not verified here
+
+- Documentation only; no tool behaviour changes.
+
+## What's New in v5.3.3 — DRP timeline start frame and timecode agree
+
+From #384.
+
+### Fixed
+
+When the DRP/DRT writer builds a timeline, it writes the start twice: as `<StartFrame>` and as the `<StartTC>` label. The two could disagree, or both be wrong.
+
+- **An explicit `startFrame` left `<StartTC>` stale.** `startFrame: 90000` at 24 fps was written next to `StartTC 01:00:00:00`, but 90000 is `01:02:30:00`. The label now matches the frame, in the caller's counting mode.
+- **Drop-frame was applied at every frame rate.** `01:00:00;00` at 24 fps counted to frame 86292. Drop-frame now applies only at 29.97 and 59.94 (SMPTE 12M).
+- **A label that didn't parse became frame 0**, and the bad label was still written out.
+- **Out-of-range fields were counted as if they were valid.** For example, `01:00:00:30` at 29.97 was counted as `01:00:01:00`.
+
+Valid start timecodes count exactly as before.
+
+### Changed
+
+- **An invalid start timecode now throws a `RangeError`** instead of writing a wrong start. This covers malformed labels, out-of-range fields, `;` at a rate with no drop-frame, and labels that drop-frame counting skips.
+
+### Not verified here
+
+- Offline tests only. Drop-frame labels were checked against a second, independent SMPTE 12M labeller over two hours at 29.97 and 59.94. No timeline was imported into Resolve for this release.
+
+## What's New in v5.3.2 — OFX choice and color parameters decode
+
+From #383.
+
+### Added
+
+- **`extractOFXTools` decodes OFX choice menus and RGB colors.** Before, both came back as `null`. A choice parameter now decodes to `{choice: index}`, and a color to `{rgb: [r, g, b], alpha?}`, from the bytes Resolve 19.1.3 writes in a node's OFX container. Index 0 is stored as an empty field, and a parameter left at its default isn't stored at all, so a missing parameter means "default". Only the raw index is returned; what it means depends on each plugin's own menu.
+
+### Not verified here
+
+- Decoding was measured on stills exported from Resolve Studio 19.1.3. No other Resolve version was checked.
+
+## What's New in v5.3.1 — prettier dev-dependency update
+
+From #375 (Dependabot).
+
+### Dependencies
+
+- **`prettier` 3.9.10 → 3.10.1** in `resolve-advanced` (dev dependency only). No runtime or tool behaviour changes.
+
+## What's New in v5.3.0 — Writes no longer follow the current timeline to another client's
+
+Fixes #382, reported by @willturner-maker.
+
+### Fixed
+
+- **A write could land on a different client's timeline.** A pin makes its timeline current once, at the start of a call. `MediaPool.AppendToTimeline` writes to whatever timeline is current *when it runs*, and `ripple_insert`, `move_clips`, `replace_source_range` and `edit_engine` swaps rebuild items with it. If a second client (another MCP server, a script, the user) switched timelines in between, the deletes went to the right timeline, the re-appends went to the other one, and the call reported success. Unpinned calls had the same window. Every append now checks first that the current timeline is still the one the call resolved. If it isn't, the append is refused with `TIMELINE_PIN_LOST` (pinned call) or `TIMELINE_CHANGED` (unpinned), and `state` names `expected_timeline` and `current_timeline`. Nothing reaches the other timeline.
+- **`ripple_insert` stops cleanly if the timeline moves mid-rebuild.** It checks before its delete, so a switch caught there changes nothing. A switch caught during the re-appends stops every further append, and `state` reports how many tail items were deleted and re-appended and how many inserts were placed. The archive taken before the edit is the way back. These refusals are `retryable: false`, because a blind retry could repeat steps that already ran.
+- **A pinned call refuses if its timeline is no longer current when the action reads it**, rather than acting on the new current timeline.
+
+### Added
+
+- **`media_pool(action="append_to_timeline")` takes a pin** (`timeline_id` / `timeline_name`). The rest of `media_pool` does not: `create_timeline*` reads `timeline_name` as the new timeline's name.
+- `docs/SKILL.md` lists which actions take a pin, describes the re-check, and adds the two error codes to the recovery table.
+
+### Limits
+
+- This catches a switch; it does not lock clients out of each other. The check and the append are two separate bridge calls, so a narrow window remains. For concurrent agents, pin every call and give each agent its own timeline.
+- An unreadable current timeline counts as "not measured", never as "different", so offline stubs and edge cases are not refused.
+
+### Not verified here
+
+- Offline tests only. The switch was simulated in tests (`tests/test_timeline_pin_concurrency.py`), not raced between two live clients.
+
+## What's New in v5.2.14 — `ripple_insert` blockers say what they are and what to do
+
+From #381 by @boomesh11, fixing #376 reported by @willturner-maker. Adapted on landing.
+
+### Fixed
+
+- **A `ripple_insert` blocker contradicted its own error.** A later item with no Media Pool clip came back with code `UNSPECIFIED` and `retryable: true`, while the top-level `RIPPLE_PLAN_BLOCKED` error said `retryable: false`. The blocker now carries `NO_MEDIA_POOL_ITEM`, `retryable: false`, and the `unsupported` category. That's the category `replace_source_range` already used for the same code; the one change made on landing was aligning it.
+- **Transitions were described as titles or generators.** The blocker message and `infeasible_reasons` now name transitions alongside titles, generators and Fusion comps.
+- **The remediation sent callers in a circle.** It told them to re-run with `dry_run=true`, even after they had just done that. It now says to resolve or remove the listed blockers, then re-run.
+
+### Not verified here
+
+- Offline tests only; no live Resolve run was made for this release.
+
+## What's New in v5.2.13 — Numeric project settings write as strings
+
+From #380 by @boomesh11, fixing #377 reported by @willturner-maker.
+
+### Fixed
+
+- **`safe_set_project_settings` reported `write: false` for numeric values, with no reason.** Resolve's `Project.SetSetting` only accepts strings, so an int such as `timelineResolutionWidth: 3840` was refused while `"3840"` wrote fine. Values that aren't strings are now converted to strings before the write and before the restore, the same way the other `SetSetting` wrappers already did.
+
+### Not verified here
+
+- Offline tests only; no live Resolve run was made for this release.
+
+## What's New in v5.2.12 — Lowercase CDL keys now reach Resolve
+
+From #379 by @boomesh11, fixing #378 reported by @willturner-maker.
+
+### Fixed
+
+- **`safe_set_cdl` dropped CDL values sent with lowercase keys.** A payload such as `{"slope": [...], "offset": [...], "power": [...], "saturation": 1.1, "node_index": 2}` kept the requested values under the lowercase keys, while the PascalCase keys Resolve reads (`NodeIndex`, `Slope`, `Offset`, `Power`, `Saturation`) were filled with identity defaults. Lowercase, snake_case and camelCase spellings now map to the PascalCase keys before validation and normalisation, so every path that sends a CDL to `SetCDL` gets the caller's values. When both spellings are given, the PascalCase key wins.
+
+### Not verified here
+
+- Offline tests only; no live Resolve run was made for this release.
+
+## What's New in v5.2.11 — A typo'd track index no longer grows a new timeline
+
+From a follow-up on #370 by @willturner-maker.
+
+### Fixed
+
+- **`create_timeline_from_clips` built as many tracks as a row named.** Since v5.2.9 it adds the tracks its `clip_infos` rows name, so a typo such as `track_index: 99` created a timeline with 98 empty tracks and answered success. A new timeline now gets at most 32 tracks of each type for its rows. A higher index is refused with `INVALID_TRACK_INDEX` before anything is created, and the message names the route for a build that needs more: create the timeline, add tracks with `timeline` `add_track`, then `append_to_timeline`, which checks rows against the tracks that exist. Same in the granular server. Both servers' docstrings now list `track_index` and `media_type` for this form.
+
+### Not verified here
+
+- Offline tests only; no live Resolve run was made for this release.
+
 ## What's New in v5.2.10 — Three writes are read back before they report success
 
 From #373 by @youchengyangdu-pixel, adapted on landing.
