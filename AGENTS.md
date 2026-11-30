@@ -17,6 +17,14 @@ writeback by default unless the user opts out; those writes are Resolve project
 database changes, not source-media changes. Preserve the chain from camera
 original to final delivery.
 
+When the user has not named an analysis root, use a dedicated `Analysis/`
+subdirectory inside the primary footage folder for that project, following the
+established Richmond/London convention. Pass the explicit `analysis_root` and
+`allow_source_subdirectory=true`; never reuse a saved preferred analysis root
+from a different project. For footage spanning several folders, use the lead
+folder identified by the user and record that choice in the current edit
+manifest. If no primary folder can be determined safely, ask before persisting.
+
 See `docs/guides/media-analysis-guide.md` for the full source-safe workflow.
 
 ## LRF / Proxy-First Creative Decisions

@@ -65,6 +65,15 @@ On first use, determine:
 
 If source media is on read-only storage (camera cards, SAN volumes), use `directory` or `project`.
 
+For an explicitly requested project-local `Analysis/` (visible) or `.analysis/`
+(hidden) directory inside the footage folder, pass
+`analysis_root="/path/to/footage/Analysis"` and
+`allow_source_subdirectory=true` on analysis/coverage calls. This opt-in is
+limited to the dedicated `Analysis`/`.analysis` subtree; writing into the source folder
+itself, another child directory, or a source file remains refused. Without the
+flag, source-adjacent roots retain the default refusal. Camera files are never
+modified by this storage choice.
+
 ### 2. What tools are available?
 
 Check automatically:

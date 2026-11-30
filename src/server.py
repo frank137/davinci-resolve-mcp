@@ -25491,6 +25491,7 @@ async def media_analysis(action: str, params: Optional[Dict[str, Any]] = None, c
             project_id=project_id,
             analysis_root=p.get("analysis_root"),
             source_paths=p.get("source_paths") or p.get("sourcePaths") or [],
+            allow_source_subdirectory=_coerce_bool(p.get("allow_source_subdirectory"), False),
             create=_coerce_bool(p.get("create"), False),
         )
 

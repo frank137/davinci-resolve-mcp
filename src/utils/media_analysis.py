@@ -1116,8 +1116,13 @@ def _non_empty_source_paths(source_paths: Optional[Iterable[Any]]) -> List[str]:
     return out
 
 
-def validate_output_root(output_root: Any, source_paths: Optional[Iterable[Any]] = None) -> Tuple[bool, List[str]]:
-    """Validate that an analysis output root is not adjacent to source media."""
+def validate_output_root(
+    output_root: Any,
+    source_paths: Optional[Iterable[Any]] = None,
+    *,
+    allow_source_subdirectory: bool = False,
+) -> Tuple[bool, List[str]]:
+    """Keep outputs separate, with explicit opt-in for a dedicated analysis child."""
     errors: List[str] = []
     root = normalize_path(output_root)
 
@@ -1127,6 +1132,12 @@ def validate_output_root(output_root: Any, source_paths: Optional[Iterable[Any]]
             continue
         parent = os.path.dirname(source)
         if parent and _is_relative_to(root, parent):
+            # User-authorized project-local sidecars belong only in a dedicated
+            # Analysis/.analysis subtree. realpath above prevents escaping it;
+            # the source file itself and its immediate directory stay refused.
+            analysis_children = [os.path.join(parent, name) for name in ("Analysis", ".analysis")]
+            if allow_source_subdirectory and any(_is_relative_to(root, child) for child in analysis_children):
+                continue
             errors.append(
                 "analysis root cannot be inside a source media directory: "
                 f"{root} is under {parent}"
@@ -1491,6 +1502,7 @@ def resolve_output_root(
     analysis_root: Any = None,
     source_paths: Optional[Iterable[Any]] = None,
     create: bool = False,
+    allow_source_subdirectory: bool = False,
 ) -> Dict[str, Any]:
     """Resolve a project-scoped analysis root and validate source separation."""
     project_dir = project_directory_name(project_name, project_id)
@@ -1510,7 +1522,9 @@ def resolve_output_root(
         # Treat the provided root as a base by default so every project remains
         # isolated even when users choose a shared custom analysis location.
         output_root = normalize_path(os.path.join(base_root, project_dir))
-    ok, errors = validate_output_root(output_root, source_paths)
+    ok, errors = validate_output_root(
+        output_root, source_paths, allow_source_subdirectory=allow_source_subdirectory
+    )
 
     if ok and create:
         os.makedirs(output_root, exist_ok=True)
@@ -2279,6 +2293,7 @@ def build_plan(
         analysis_root=params.get("analysis_root"),
         source_paths=source_paths,
         create=False,
+        allow_source_subdirectory=_coerce_bool(params.get("allow_source_subdirectory"), default=False),
     )
     if not root.get("success"):
         return {"success": False, "error": "Invalid analysis output root", "output_root": root}
