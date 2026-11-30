@@ -27,7 +27,66 @@ manifest. If no primary folder can be determined safely, ask before persisting.
 
 See `docs/guides/media-analysis-guide.md` for the full source-safe workflow.
 
+## Finished Export Folder Convention
+
+Before finished-video export, activate each intended timeline before reading
+track state. Require its expected overlay track/clips to be enabled and their
+generated media files to exist; fail rather than silently exporting missing
+graphics. Still/grade-preview capture must activate the timeline before saving
+track-enabled flags and restore those flags before switching away. Inactive
+timeline state reads can be incorrect on this user's Resolve build.
+
+Use actual video frames for this user's thumbnails, with typography and
+non-generative colour/layout adjustments. Do not reconstruct or alter the scene
+with generative AI unless explicitly requested.
+
+Default finished-video delivery to high-quality H.265/HEVC in MP4, preserving
+native frame rate and approved timeline resolution. Use ProRes masters only
+when explicitly requested; "full quality" alone does not override this default.
+
+Put authorized finished-video exports in an `Exports/` directory inside the
+project's primary footage folder, following the bicycle/Richmond convention.
+For multi-folder rides, use the same lead folder as `Analysis/`. Keep finished
+videos directly in `Exports/`; thumbnails and publishing text can live in
+`Exports/Thumbnails/` and `Exports/Text/`. Keep analysis, render plans and logs
+in `Analysis/`. Never overwrite an existing delivery without authorization.
+
 ## LRF / Proxy-First Creative Decisions
+
+For ride overlay requests, use `docs/overlay-standard.md` in the `ride-overlay`
+repository. Record explicit user overrides in the ride's `Analysis/` configs.
+Ask for unspecified journey-bar labels and other user-facing wording before
+rendering; do not invent labels or infer approval from route geography. Reuse
+wording already approved for the current ride.
+Agree journey places and stage timestamps before rendering; reset the bar per
+stage using FIT distance, leaving the distance gauge cumulative.
+
+For ride-overlay iterations, save declarative review configs under the ride's
+`Analysis/` directory, including place labels, explicit clock/edit references,
+creation timestamp, quality/resolution, layout and output destinations. Reuse
+the renderer instead of authoring a new script per revision. Start requested
+renders in the background, report output/log/status paths, then end the chat;
+do not poll unless asked. Never apply review renders to timelines until the
+user reviews them and explicitly asks to apply. Rendering does not authorize
+finished-video export. A stop request means stop and do not restart that turn.
+User-operated jobs can use `render-job --config <job.json> --follow` to launch
+detached and watch logs; Ctrl+C stops watching only. `stop-job --config
+<job.json>` stops the matching renderer. Map refresh is independently configured
+by `render.update_fps` for the whole overlay (25 fps approved); output retains
+native FPS. `route.map.update_fps` remains a separate map-only option.
+
+Before rendering final-quality overlays or exporting finished files containing
+them, require a low-resolution overlay alignment test against the edited video.
+Use a section where the bike is stationary and then starts moving: pause/scrub
+around that transition and confirm FIT speed and map position respond when the
+visible bike movement begins, within the telemetry's sampling resolution, with
+no unexplained lead or lag. Check each distinct camera/FIT clock pairing used
+in the edit. Record the tested video timecodes, clock offsets and review result
+in Analysis; resolve any mismatch before final rendering. Repeat after changes
+to timing, clock offsets or source-to-edit mapping. Use existing lightweight
+media or an explicitly requested low-resolution overlay test; this requirement
+does not authorize creating source-media proxies or starting an unrequested
+render. User playback review can provide the alignment sign-off.
 
 When an edit already uses lightweight LRF or proxy media and the user wants to
 defer full-resolution work, use that existing lightweight media for editorial
@@ -45,12 +104,38 @@ Recheck representative frames after conform because resolution, scaling,
 stabilization, lens correction, or source metadata can change the effective
 framing even when the recorded field of view appears to match.
 
-When the user requests a clean current-only project, keep one current timeline
+When moving from LRF/proxy media to full-quality camera originals, verify the
+original main video's native frame rate and preserve it in the full-quality
+timelines, generated overlays and export settings unless the user explicitly
+chooses another frame rate. Do not silently carry forward a lower proxy/edit
+frame rate. Identify any mismatch before conforming; preserve real-time shot
+durations, source moments and telemetry synchronization when adapting timelines.
+Increasing only the export frame rate does not restore native source motion.
+
+Timeline frame rate and playback frame rate are separate. The playback UI may
+already display the desired value while the stored value is different; retype
+it and press Save, then confirm the API readback matches. The API cannot write
+`timelinePlaybackFrameRate`. Keep the user-corrected project instead of creating
+another project with the default playback rate. Do not dismiss this mismatch as
+cosmetic or rebuild clips to fix slow playback/deep audio before resolving it.
+
+For this user's editing projects, default to a clean current-only project.
+Update/overwrite the existing current timeline in place, preserving its stable
+ID whenever supported; do not create a new timeline for every revision.
+If replacement is technically necessary, save and verify it, then remove the
+superseded timeline. Retain revisions only when the user explicitly requests them.
+Keep one current timeline
 per deliverable and replace the revision it supersedes. Temporary recovery
 copies may exist during a mutation, but remove superseded/archive/test timelines
 and history bins after the replacement is saved. Resolve dependencies before
 removing generated Analysis assets; retain source media, FIT inputs, active
 aliases, current edit/configuration plans and every referenced dependency.
+
+When updating a current timeline, replace its timestamp suffix with
+`updated YYYY-MM-DD HH-MM-SS TZ` using the user's timezone. Save and read back
+the timeline name, report the exact timestamp, and record it with the stable
+timeline ID in the current edit manifest. A new timestamp does not require a
+new timeline or retained history copy.
 
 ## Media Analysis Defaults Are Mandatory
 
