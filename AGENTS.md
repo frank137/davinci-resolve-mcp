@@ -27,6 +27,20 @@ manifest. If no primary folder can be determined safely, ask before persisting.
 
 See `docs/guides/media-analysis-guide.md` for the full source-safe workflow.
 
+## Portable Editing Context
+
+Keep a concise `HANDOFF.md` in the current editing project's `Analysis/`
+directory on the media drive. Read it and the current edit manifest before
+resuming work, including in a new chat or on another computer. Create the
+handoff if it is missing and refresh it at the end of each project turn.
+
+Record the latest user decisions, current Resolve project and timeline names,
+completed work, review or approval status, and the next step or blocker.
+Link to the edit manifest and relevant review files using project-relative
+paths. Keep exact source ranges and timeline IDs in the manifest. Update the
+handoff in place, preserve decisions that still apply, and keep transcripts
+and credentials out of it.
+
 ## Finished Export Folder Convention
 
 Before finished-video export, activate each intended timeline before reading
